@@ -1,0 +1,1625 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WDS · Escáner de Tirillas Térmicas (ORUS)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Evita scroll accidental al arrastrar esquinas en dispositivos táctiles */
+    .touch-none-canvas {
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col selection:bg-emerald-500/30 selection:text-emerald-200">
+  <!-- Encabezado superior de WDS para integración con ORUS -->
+  <header class="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 font-bold tracking-tight">
+          WDS
+        </div>
+        <span class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          Módulo ORUS
+        </span>
+      </div>
+
+      <!-- Indicador de estado del pipeline -->
+      <div id="statusBadge" class="flex items-center gap-2 text-xs px-3 py-1.5 rounded-full bg-slate-800/90 border border-slate-700 text-slate-300">
+        <span id="statusDot" class="h-2 w-2 rounded-full bg-amber-400"></span>
+        <span id="statusText">Listo para cargar tirilla</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Cuerpo principal: dos columnas en escritorio, apiladas en móvil -->
+  <main class="max-w-6xl w-full mx-auto px-4 py-5 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <!-- Columna izquierda: Fuente (Subir foto / Cámara opcional) y ajuste de esquinas -->
+    <section class="lg:col-span-7 flex flex-col bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-medium text-white">1. Tirilla y Esquinas</span>
+          <span class="text-xs text-slate-400 hidden sm:inline">Arrastra los 4 puntos si deseas ajustar</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input id="autoDetectToggle" type="checkbox" checked class="rounded accent-emerald-400" />
+            Auto-borde
+          </label>
+          <button
+            id="resetCornersBtn"
+            type="button"
+            class="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+          >
+            Restablecer marco
+          </button>
+        </div>
+      </div>
+
+      <!-- Área interactiva de cámara / imagen de ajuste -->
+      <div id="sourceViewport" class="relative w-full h-[64vh] min-h-[420px] max-h-[72vh] bg-slate-950 flex items-center justify-center overflow-auto p-3">
+        <!-- Video en vivo -->
+        <video
+          id="cameraVideo"
+          playsinline
+          autoplay
+          muted
+          class="max-w-full max-h-full object-contain hidden rounded-lg"
+        ></video>
+
+        <!-- Canvas interactivo para superponer detección en vivo o arrastrar las 4 esquinas -->
+        <canvas
+          id="overlayCanvas"
+          class="hidden touch-none-canvas rounded-lg shadow-xl border border-slate-800/80 bg-black"
+        ></canvas>
+
+        <!-- Mensaje inicial / estado vacío -->
+        <div id="emptyOverlay" class="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-slate-950/90 rounded-xl">
+          <div class="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-3">
+            <!-- Icono SVG de documento / recorte -->
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-3-3v6" />
+            </svg>
+          </div>
+          <h2 class="text-base font-semibold text-white mb-1">Carga una tirilla o usa la cámara</h2>
+          <p class="text-xs sm:text-sm text-slate-400 max-w-md mb-4">
+            Sube una foto de la tirilla térmica de ~7,9 cm para detectar sus bordes y ajustar las 4 esquinas al instante, o activa la cámara si lo prefieres.
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-2.5">
+            <label class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm cursor-pointer transition shadow-lg shadow-emerald-500/20">
+              Subir Foto
+              <input id="fileInput" type="file" accept="image/*" class="hidden" />
+            </label>
+            <button
+              id="startCameraPrimaryBtn"
+              type="button"
+              class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-sm border border-slate-700 transition"
+            >
+              Usar Cámara
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-3">
+            Consejo: coloca la tirilla sobre un fondo contrastado para mejorar la detección de bordes.
+          </p>
+        </div>
+      </div>
+
+      <!-- Acciones de captura, recorte y envío a ORUS -->
+      <div class="p-4 bg-slate-900 border-t border-slate-800 space-y-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="applyCropBtn"
+            type="button"
+            disabled
+            class="flex-1 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 text-sm font-semibold transition"
+          >
+            Recortar y Enderezar
+          </button>
+          <button
+            id="captureBtn"
+            type="button"
+            disabled
+            class="hidden px-3.5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 text-sm font-semibold transition"
+          >
+            Capturar
+          </button>
+          <button
+            id="reloadImageBtn"
+            type="button"
+            class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium border border-slate-700 transition"
+          >
+            Cargar
+          </button>
+          <button
+            id="switchCameraBtn"
+            type="button"
+            class="hidden px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium border border-slate-700 transition"
+          >
+            Cambiar lente
+          </button>
+        </div>
+
+        <!-- Caja de feedback / payload simulado para integración -->
+        <div id="messageBox" class="hidden text-xs rounded-xl p-3 border"></div>
+      </div>
+    </section>
+
+    <!-- Columna derecha: Resultado recortado, enderezado y filtros -->
+    <section class="lg:col-span-5 flex flex-col bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-medium text-white">2. Tirilla Recortada para ORUS</span>
+          <span id="dimensionsLabel" class="text-xs text-slate-400"></span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-filter="original"
+            class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700"
+          >
+            Natural
+          </button>
+          <button
+            type="button"
+            data-filter="document"
+            class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700"
+          >
+            Contraste
+          </button>
+          <button
+            type="button"
+            data-filter="bw"
+            class="filter-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-500 text-slate-950"
+          >
+            Térmico B/N
+          </button>
+        </div>
+      </div>
+
+      <div id="resultViewport" class="flex-1 min-h-[360px] max-h-[68vh] bg-slate-950/80 p-4 overflow-auto">
+        <div id="resultPlaceholder" class="h-full min-h-[320px] flex flex-col items-center justify-center text-center max-w-xs mx-auto space-y-2">
+          <p class="text-sm font-medium text-slate-300">Sin tirilla recortada aún</p>
+          <p class="text-xs text-slate-500">
+            Ajusta las 4 esquinas sobre la tirilla y pulsa <strong class="text-slate-300">Recortar y Enderezar</strong> para aislar solo el recibo.
+          </p>
+        </div>
+        <div id="resultZoomStage" class="hidden w-fit min-w-full min-h-full flex items-start justify-center">
+          <canvas
+            id="resultCanvas"
+            class="rounded-lg shadow-2xl border border-slate-800 bg-white block"
+          ></canvas>
+        </div>
+      </div>
+
+      <!-- Barra de zoom para inspeccionar el recibo recortado -->
+      <div id="resultZoomBar" class="hidden px-4 py-2.5 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-2">
+        <span class="text-xs text-slate-400">Zoom de inspección</span>
+        <div class="flex items-center gap-2">
+          <button
+            id="zoomOutBtn"
+            type="button"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+            aria-label="Alejar"
+          >
+            -
+          </button>
+          <input
+            id="zoomSlider"
+            type="range"
+            min="50"
+            max="300"
+            step="10"
+            value="100"
+            aria-label="Nivel de zoom"
+            class="w-24 sm:w-28 accent-emerald-400 cursor-pointer"
+          />
+          <button
+            id="zoomInBtn"
+            type="button"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+            aria-label="Acercar"
+          >
+            +
+          </button>
+          <button
+            id="zoomResetBtn"
+            type="button"
+            class="min-w-[54px] px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-950 hover:bg-slate-800 text-emerald-400 border border-slate-700 transition"
+            title="Restablecer zoom"
+          >
+            100%
+          </button>
+        </div>
+      </div>
+
+      <!-- Espacio azul en el panel/modal de resultado para capturar y revisar datos de ORUS -->
+      <div id="orusDataPanel" class="p-4 bg-sky-950/65 border-t border-sky-700/60 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-sky-300">Datos Capturados · ORUS</h3>
+            <p id="orusCaptureProgress" class="text-[11px] text-sky-200/75">Recorta la tirilla y pulsa CAPTURAR para extraer los datos.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              id="clearOrusDataBtn"
+              type="button"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-900/70 hover:bg-sky-800/80 text-sky-200 border border-sky-700/60 transition"
+            >
+              Limpiar
+            </button>
+            <button
+              id="extractReceiptDataBtn"
+              type="button"
+              disabled
+              class="px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wide bg-sky-400 hover:bg-sky-300 disabled:opacity-40 disabled:pointer-events-none text-slate-950 shadow-md shadow-sky-950/60 transition"
+            >
+              CAPTURAR
+            </button>
+          </div>
+        </div>
+
+        <div id="orusFieldsGrid" class="space-y-3">
+          <!-- Cabecera de factura: Número JAQ00X/XXXXXX, Fecha y Hora -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-medium text-sky-200/90 mb-1">Nº Factura (JAQ00X/XXXXXX)</label>
+              <input
+                type="text"
+                data-orus-field="numeroFactura"
+                placeholder="JAQ004/024170"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-sky-700/60 text-xs text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-sky-200/90 mb-1">Fecha factura</label>
+              <input
+                type="text"
+                data-orus-field="fechaFactura"
+                placeholder="10/12/2026"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-sky-700/60 text-xs text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-sky-200/90 mb-1">Hora</label>
+              <input
+                type="text"
+                data-orus-field="horaFactura"
+                placeholder="12:41"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-sky-700/60 text-xs text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+          </div>
+
+          <!-- Sección Descripción: EAN (13 dígitos), Nombre del producto y Precio -->
+          <div class="rounded-xl bg-sky-950/75 border border-sky-800/70 p-2.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-sky-200">Sección Descripción (Productos)</span>
+              <button
+                id="addProductRowBtn"
+                type="button"
+                class="px-2 py-0.5 rounded bg-sky-800/70 hover:bg-sky-700/80 text-[11px] font-medium text-sky-100 border border-sky-600/50 transition"
+              >
+                + Producto
+              </button>
+            </div>
+            <div id="productsRowsContainer" class="space-y-1.5">
+              <div class="grid grid-cols-12 gap-1.5 items-center" data-product-row>
+                <input
+                  type="text"
+                  data-prod-field="ean"
+                  maxlength="13"
+                  placeholder="EAN 13 dígitos"
+                  class="col-span-4 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+                />
+                <input
+                  type="text"
+                  data-prod-field="nombre"
+                  placeholder="Nombre producto"
+                  class="col-span-5 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+                />
+                <input
+                  type="text"
+                  data-prod-field="precio"
+                  placeholder="Precio"
+                  class="col-span-3 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400 text-right"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Sección Servicios de protección: EAN, Tipo de protección y Precio -->
+          <div class="rounded-xl bg-sky-950/75 border border-sky-800/70 p-2.5 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-sky-200">Servicios de protección (PPSN / GE)</span>
+              <button
+                id="addProtectionRowBtn"
+                type="button"
+                class="px-2 py-0.5 rounded bg-sky-800/70 hover:bg-sky-700/80 text-[11px] font-medium text-sky-100 border border-sky-600/50 transition"
+              >
+                + Protección
+              </button>
+            </div>
+            <div id="protectionRowsContainer" class="space-y-1.5">
+              <div class="grid grid-cols-12 gap-1.5 items-center" data-protection-row>
+                <input
+                  type="text"
+                  data-prot-field="ean"
+                  maxlength="13"
+                  placeholder="EAN 13 dígitos"
+                  class="col-span-4 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+                />
+                <input
+                  type="text"
+                  data-prot-field="tipo"
+                  placeholder="Póliza / GE 1A-3A"
+                  class="col-span-5 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400"
+                />
+                <input
+                  type="text"
+                  data-prot-field="precio"
+                  placeholder="Precio"
+                  class="col-span-3 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400 text-right"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Totalización final de la factura -->
+          <div class="flex items-center justify-between gap-3 pt-1 px-2 py-2 rounded-xl bg-sky-900/55 border border-sky-600/60">
+            <label class="text-xs font-bold uppercase tracking-wide text-sky-100">Total Factura</label>
+            <input
+              type="text"
+              data-orus-field="totalFactura"
+              placeholder="0,00"
+              class="w-32 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-sky-500/70 text-xs font-bold text-emerald-300 placeholder-sky-300/30 focus:outline-none focus:border-emerald-400 text-right"
+            />
+          </div>
+
+          <!-- Acción final de envío hacia ORUS -->
+          <div class="pt-1">
+            <button
+              id="prepareOrusBtn"
+              type="button"
+              disabled
+              class="w-full px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 text-sm font-bold uppercase tracking-wide shadow-lg shadow-emerald-950/50 transition"
+            >
+              ENVIAR A ORUS
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Estado global de la aplicación WDS
+    const state = {
+      mode: "idle", // "idle" | "camera" | "frozen"
+      stream: null,
+      facingMode: "environment",
+      sourceCanvas: document.createElement("canvas"),
+      croppedBaseCanvas: null,
+      filterMode: "bw",
+      zoomScale: 1,
+      draggingCornerIndex: -1,
+      rafId: null,
+      corners: [
+        { x: 0.18, y: 0.04 },
+        { x: 0.82, y: 0.04 },
+        { x: 0.82, y: 0.96 },
+        { x: 0.18, y: 0.96 }
+      ]
+    };
+
+    // Referencias a elementos del DOM
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const sourceViewport = document.getElementById("sourceViewport");
+    const cameraVideo = document.getElementById("cameraVideo");
+    const overlayCanvas = document.getElementById("overlayCanvas");
+    const overlayCtx = overlayCanvas ? overlayCanvas.getContext("2d") : null;
+    const emptyOverlay = document.getElementById("emptyOverlay");
+    const fileInput = document.getElementById("fileInput");
+    const startCameraPrimaryBtn = document.getElementById("startCameraPrimaryBtn");
+    const reloadImageBtn = document.getElementById("reloadImageBtn");
+    const switchCameraBtn = document.getElementById("switchCameraBtn");
+    const captureBtn = document.getElementById("captureBtn");
+    const applyCropBtn = document.getElementById("applyCropBtn");
+    const resetCornersBtn = document.getElementById("resetCornersBtn");
+    const autoDetectToggle = document.getElementById("autoDetectToggle");
+    const prepareOrusBtn = document.getElementById("prepareOrusBtn");
+    const messageBox = document.getElementById("messageBox");
+
+    const resultViewport = document.getElementById("resultViewport");
+    const resultPlaceholder = document.getElementById("resultPlaceholder");
+    const resultZoomStage = document.getElementById("resultZoomStage");
+    const resultCanvas = document.getElementById("resultCanvas");
+    const resultCtx = resultCanvas ? resultCanvas.getContext("2d") : null;
+    const dimensionsLabel = document.getElementById("dimensionsLabel");
+    const resultZoomBar = document.getElementById("resultZoomBar");
+    const zoomOutBtn = document.getElementById("zoomOutBtn");
+    const zoomSlider = document.getElementById("zoomSlider");
+    const zoomInBtn = document.getElementById("zoomInBtn");
+    const zoomResetBtn = document.getElementById("zoomResetBtn");
+    const filterButtons = document.querySelectorAll(".filter-btn");
+
+    const orusCaptureProgress = document.getElementById("orusCaptureProgress");
+    const clearOrusDataBtn = document.getElementById("clearOrusDataBtn");
+    const extractReceiptDataBtn = document.getElementById("extractReceiptDataBtn");
+    const orusFieldsGrid = document.getElementById("orusFieldsGrid");
+    const addProductRowBtn = document.getElementById("addProductRowBtn");
+    const productsRowsContainer = document.getElementById("productsRowsContainer");
+    const addProtectionRowBtn = document.getElementById("addProtectionRowBtn");
+    const protectionRowsContainer = document.getElementById("protectionRowsContainer");
+
+    function setStatus(text, dotClass = "bg-amber-400") {
+      if (statusText) statusText.textContent = text;
+      if (statusDot) {
+        statusDot.className = `h-2 w-2 rounded-full ${dotClass}`;
+      }
+    }
+
+    function showMessage(text, type = "info") {
+      if (!messageBox) return;
+      messageBox.classList.remove(
+        "hidden",
+        "bg-emerald-950/70",
+        "border-emerald-700/70",
+        "text-emerald-200",
+        "bg-rose-950/70",
+        "border-rose-700/70",
+        "text-rose-200",
+        "bg-slate-800/80",
+        "border-slate-700",
+        "text-slate-200"
+      );
+      if (type === "success") {
+        messageBox.classList.add("bg-emerald-950/70", "border-emerald-700/70", "text-emerald-200");
+      } else if (type === "error") {
+        messageBox.classList.add("bg-rose-950/70", "border-rose-700/70", "text-rose-200");
+      } else {
+        messageBox.classList.add("bg-slate-800/80", "border-slate-700", "text-slate-200");
+      }
+      messageBox.textContent = text;
+    }
+
+    function hideMessage() {
+      if (messageBox) messageBox.classList.add("hidden");
+    }
+
+    function applyDefaultReceiptFrame() {
+      state.corners = [
+        { x: 0.16, y: 0.03 },
+        { x: 0.84, y: 0.03 },
+        { x: 0.84, y: 0.97 },
+        { x: 0.16, y: 0.97 }
+      ];
+    }
+
+    /**
+     * Detecta los bordes laterales y verticales aproximados de una tirilla térmica (~79 mm)
+     * analizando luminancia frente al fondo en el canvas fuente.
+     */
+    function detectThermalReceiptBounds(canvas) {
+      const w = canvas.width;
+      const h = canvas.height;
+      if (!w || !h) return null;
+
+      const sampleW = Math.min(320, w);
+      const scale = sampleW / w;
+      const sampleH = Math.max(80, Math.round(h * scale));
+
+      const tmp = document.createElement("canvas");
+      tmp.width = sampleW;
+      tmp.height = sampleH;
+      const tctx = tmp.getContext("2d");
+      tctx.drawImage(canvas, 0, 0, sampleW, sampleH);
+      const { data } = tctx.getImageData(0, 0, sampleW, sampleH);
+
+      const rowLeft = [];
+      const rowRight = [];
+      const yStart = Math.floor(sampleH * 0.08);
+      const yEnd = Math.floor(sampleH * 0.92);
+
+      for (let y = yStart; y < yEnd; y++) {
+        let edgeSum = 0;
+        const rowLums = new Float32Array(sampleW);
+        for (let x = 0; x < sampleW; x++) {
+          const idx = (y * sampleW + x) * 4;
+          rowLums[x] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        }
+        for (let k = 0; k < Math.max(4, Math.floor(sampleW * 0.05)); k++) {
+          edgeSum += rowLums[k] + rowLums[sampleW - 1 - k];
+        }
+        const bgLum = edgeSum / (2 * Math.max(4, Math.floor(sampleW * 0.05)));
+
+        // Si el fondo es más oscuro que el papel térmico blanco, buscamos el tramo brillante
+        if (bgLum < 185) {
+          const thresh = Math.min(215, bgLum + 28);
+          let l = -1;
+          let r = -1;
+          for (let x = 2; x < sampleW - 2; x++) {
+            if (rowLums[x] > thresh && rowLums[x + 1] > thresh) {
+              l = x;
+              break;
+            }
+          }
+          for (let x = sampleW - 3; x > 2; x--) {
+            if (rowLums[x] > thresh && rowLums[x - 1] > thresh) {
+              r = x;
+              break;
+            }
+          }
+          if (l >= 0 && r > l + sampleW * 0.18) {
+            rowLeft.push(l / sampleW);
+            rowRight.push(r / sampleW);
+          }
+        }
+      }
+
+      if (rowLeft.length < Math.max(8, (yEnd - yStart) * 0.18)) {
+        return null;
+      }
+
+      rowLeft.sort((a, b) => a - b);
+      rowRight.sort((a, b) => a - b);
+      const mid = Math.floor(rowLeft.length / 2);
+      const leftX = Math.max(0.01, rowLeft[mid] - 0.01);
+      const rightX = Math.min(0.99, rowRight[mid] + 0.01);
+
+      return [
+        { x: leftX, y: 0.02 },
+        { x: rightX, y: 0.02 },
+        { x: rightX, y: 0.98 },
+        { x: leftX, y: 0.98 }
+      ];
+    }
+
+    function stopCameraStream() {
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = null;
+      }
+      if (state.stream) {
+        state.stream.getTracks().forEach((t) => t.stop());
+        state.stream = null;
+      }
+      if (cameraVideo) {
+        cameraVideo.srcObject = null;
+        cameraVideo.classList.add("hidden");
+      }
+      if (captureBtn) {
+        captureBtn.classList.add("hidden");
+        captureBtn.disabled = true;
+      }
+      if (switchCameraBtn) {
+        switchCameraBtn.classList.add("hidden");
+      }
+    }
+
+    function applyLoadedSourceCanvas() {
+      state.mode = "frozen";
+      if (emptyOverlay) emptyOverlay.classList.add("hidden");
+      if (cameraVideo) cameraVideo.classList.add("hidden");
+      if (overlayCanvas) overlayCanvas.classList.remove("hidden");
+      if (applyCropBtn) applyCropBtn.disabled = false;
+
+      if (autoDetectToggle && autoDetectToggle.checked) {
+        const detected = detectThermalReceiptBounds(state.sourceCanvas);
+        if (detected) {
+          state.corners = detected;
+        } else {
+          applyDefaultReceiptFrame();
+        }
+      } else {
+        applyDefaultReceiptFrame();
+      }
+
+      requestAnimationFrame(() => {
+        renderOverlayOnce();
+      });
+    }
+
+    function loadImageElementIntoSource(img) {
+      const naturalW = img.naturalWidth || img.width;
+      const naturalH = img.naturalHeight || img.height;
+      if (!naturalW || !naturalH) {
+        showMessage("La imagen seleccionada no tiene dimensiones válidas.", "error");
+        return;
+      }
+
+      const maxDim = 2200;
+      const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+      const targetW = Math.max(1, Math.round(naturalW * scale));
+      const targetH = Math.max(1, Math.round(naturalH * scale));
+
+      state.sourceCanvas.width = targetW;
+      state.sourceCanvas.height = targetH;
+      const sctx = state.sourceCanvas.getContext("2d");
+      sctx.clearRect(0, 0, targetW, targetH);
+      sctx.drawImage(img, 0, 0, targetW, targetH);
+
+      stopCameraStream();
+      hideMessage();
+      applyLoadedSourceCanvas();
+      setStatus("Tirilla cargada · Ajusta esquinas o recorta", "bg-emerald-400");
+    }
+
+    function handleImageFile(file) {
+      if (!file) return;
+      if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|bmp|gif|heic)$/i.test(file.name)) {
+        showMessage("Por favor selecciona un archivo de imagen válido.", "error");
+        return;
+      }
+
+      setStatus("Cargando imagen...", "bg-amber-400");
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        loadImageElementIntoSource(img);
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        // Respaldo con FileReader en caso de restricción de blob URL
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const fallbackImg = new Image();
+          fallbackImg.onload = () => loadImageElementIntoSource(fallbackImg);
+          fallbackImg.onerror = () => {
+            setStatus("Error al leer imagen", "bg-rose-500");
+            showMessage("No se pudo abrir la imagen seleccionada. Prueba con JPG o PNG.", "error");
+          };
+          fallbackImg.src = ev.target.result;
+        };
+        reader.onerror = () => {
+          setStatus("Error al leer archivo", "bg-rose-500");
+          showMessage("No se pudo leer el archivo seleccionado.", "error");
+        };
+        reader.readAsDataURL(file);
+      };
+
+      img.src = objectUrl;
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showMessage("Tu navegador no soporta acceso directo a la cámara. Usa Subir Foto.", "error");
+        return;
+      }
+
+      stopCameraStream();
+      setStatus("Solicitando permiso de cámara...", "bg-amber-400");
+      hideMessage();
+
+      const constraintsList = [
+        { video: { facingMode: { ideal: state.facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { facingMode: state.facingMode }, audio: false },
+        { video: true, audio: false }
+      ];
+
+      let stream = null;
+      for (const constraints of constraintsList) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          if (stream) break;
+        } catch (err) {
+          // Intentar siguiente configuración flexible
+        }
+      }
+
+      if (!stream) {
+        setStatus("Permiso de cámara denegado o no disponible", "bg-rose-500");
+        showMessage("No se pudo abrir la cámara. Verifica los permisos o sube una foto.", "error");
+        return;
+      }
+
+      state.stream = stream;
+      state.mode = "camera";
+      if (emptyOverlay) emptyOverlay.classList.add("hidden");
+      if (cameraVideo) {
+        cameraVideo.srcObject = stream;
+        cameraVideo.classList.remove("hidden");
+        await cameraVideo.play().catch(() => {});
+      }
+      if (overlayCanvas) overlayCanvas.classList.remove("hidden");
+      if (captureBtn) {
+        captureBtn.classList.remove("hidden");
+        captureBtn.disabled = false;
+      }
+      if (switchCameraBtn) switchCameraBtn.classList.remove("hidden");
+
+      applyDefaultReceiptFrame();
+      setStatus("Cámara activa · Encuadra la tirilla", "bg-emerald-400");
+
+      const liveLoop = () => {
+        if (state.mode !== "camera" || !cameraVideo) return;
+        if (cameraVideo.readyState >= 2 && cameraVideo.videoWidth > 0) {
+          state.sourceCanvas.width = cameraVideo.videoWidth;
+          state.sourceCanvas.height = cameraVideo.videoHeight;
+          const sctx = state.sourceCanvas.getContext("2d");
+          sctx.drawImage(cameraVideo, 0, 0);
+          renderOverlayOnce();
+        }
+        state.rafId = requestAnimationFrame(liveLoop);
+      };
+      state.rafId = requestAnimationFrame(liveLoop);
+    }
+
+    function freezeCurrentFrame() {
+      if (state.mode !== "camera" || !cameraVideo || !cameraVideo.videoWidth) return;
+      state.sourceCanvas.width = cameraVideo.videoWidth;
+      state.sourceCanvas.height = cameraVideo.videoHeight;
+      const sctx = state.sourceCanvas.getContext("2d");
+      sctx.drawImage(cameraVideo, 0, 0);
+      stopCameraStream();
+      applyLoadedSourceCanvas();
+      setStatus("Fotograma capturado · Ajusta esquinas", "bg-emerald-400");
+    }
+
+    function renderOverlayOnce() {
+      if (!overlayCanvas || !overlayCtx || !sourceViewport) return;
+      const srcW = state.sourceCanvas.width;
+      const srcH = state.sourceCanvas.height;
+      if (!srcW || !srcH) return;
+
+      const maxW = Math.max(240, sourceViewport.clientWidth - 24);
+      const maxH = Math.max(320, sourceViewport.clientHeight - 24);
+      const fitScale = Math.min(maxW / srcW, maxH / srcH);
+      const dispW = Math.max(120, Math.round(srcW * fitScale));
+      const dispH = Math.max(160, Math.round(srcH * fitScale));
+
+      if (overlayCanvas.width !== dispW || overlayCanvas.height !== dispH) {
+        overlayCanvas.width = dispW;
+        overlayCanvas.height = dispH;
+      }
+
+      overlayCtx.clearRect(0, 0, dispW, dispH);
+      overlayCtx.drawImage(state.sourceCanvas, 0, 0, dispW, dispH);
+
+      // Sombreado fuera del polígono de recorte
+      const pts = state.corners.map((c) => ({ x: c.x * dispW, y: c.y * dispH }));
+      overlayCtx.save();
+      overlayCtx.fillStyle = "rgba(2, 6, 23, 0.48)";
+      overlayCtx.beginPath();
+      overlayCtx.rect(0, 0, dispW, dispH);
+      overlayCtx.moveTo(pts[0].x, pts[0].y);
+      overlayCtx.lineTo(pts[3].x, pts[3].y);
+      overlayCtx.lineTo(pts[2].x, pts[2].y);
+      overlayCtx.lineTo(pts[1].x, pts[1].y);
+      overlayCtx.closePath();
+      overlayCtx.fill();
+      overlayCtx.restore();
+
+      // Contorno verde del recibo
+      overlayCtx.save();
+      overlayCtx.strokeStyle = "#34d399";
+      overlayCtx.lineWidth = 2.5;
+      overlayCtx.beginPath();
+      overlayCtx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        overlayCtx.lineTo(pts[i].x, pts[i].y);
+      }
+      overlayCtx.closePath();
+      overlayCtx.stroke();
+
+      // Manejadores de las 4 esquinas
+      pts.forEach((pt, idx) => {
+        overlayCtx.beginPath();
+        overlayCtx.arc(pt.x, pt.y, state.draggingCornerIndex === idx ? 11 : 9, 0, Math.PI * 2);
+        overlayCtx.fillStyle = state.draggingCornerIndex === idx ? "#6ee7b7" : "#10b981";
+        overlayCtx.fill();
+        overlayCtx.lineWidth = 2;
+        overlayCtx.strokeStyle = "#022c22";
+        overlayCtx.stroke();
+      });
+      overlayCtx.restore();
+    }
+
+    // Interacción táctil y de ratón sobre las 4 esquinas
+    function getNormalizedPointerPos(e) {
+      const rect = overlayCanvas.getBoundingClientRect();
+      const clientX = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
+      return {
+        x: Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width))),
+        y: Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)))
+      };
+    }
+
+    function handlePointerDown(e) {
+      if (state.mode === "idle" || !overlayCanvas) return;
+      const pos = getNormalizedPointerPos(e);
+      let bestIdx = -1;
+      let bestDist = 0.085;
+      state.corners.forEach((c, idx) => {
+        const d = Math.hypot(c.x - pos.x, c.y - pos.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx !== -1) {
+        state.draggingCornerIndex = bestIdx;
+        if (e.cancelable) e.preventDefault();
+        renderOverlayOnce();
+      }
+    }
+
+    function handlePointerMove(e) {
+      if (state.draggingCornerIndex === -1) return;
+      if (e.cancelable) e.preventDefault();
+      const pos = getNormalizedPointerPos(e);
+      state.corners[state.draggingCornerIndex] = pos;
+      renderOverlayOnce();
+    }
+
+    function handlePointerUp() {
+      if (state.draggingCornerIndex !== -1) {
+        state.draggingCornerIndex = -1;
+        renderOverlayOnce();
+      }
+    }
+
+    if (overlayCanvas) {
+      overlayCanvas.addEventListener("mousedown", handlePointerDown);
+      window.addEventListener("mousemove", handlePointerMove);
+      window.addEventListener("mouseup", handlePointerUp);
+
+      overlayCanvas.addEventListener("touchstart", handlePointerDown, { passive: false });
+      window.addEventListener("touchmove", handlePointerMove, { passive: false });
+      window.addEventListener("touchend", handlePointerUp);
+    }
+
+    // Cálculo de homografía 3x3 para enderezar perspectiva (dst -> src)
+    function computeHomography(srcPts, dstPts) {
+      const A = [];
+      const b = [];
+      for (let i = 0; i < 4; i++) {
+        const x = srcPts[i].x;
+        const y = srcPts[i].y;
+        const u = dstPts[i].x;
+        const v = dstPts[i].y;
+        A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+        b.push(u);
+        A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+        b.push(v);
+      }
+
+      // Eliminación Gaussiana con pivoteo parcial
+      const n = 8;
+      for (let i = 0; i < n; i++) {
+        let maxRow = i;
+        for (let k = i + 1; k < n; k++) {
+          if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
+        }
+        [A[i], A[maxRow]] = [A[maxRow], A[i]];
+        [b[i], b[maxRow]] = [b[maxRow], b[i]];
+
+        const pivot = A[i][i] || 1e-12;
+        for (let j = i; j < n; j++) A[i][j] /= pivot;
+        b[i] /= pivot;
+
+        for (let k = 0; k < n; k++) {
+          if (k === i) continue;
+          const factor = A[k][i];
+          for (let j = i; j < n; j++) A[k][j] -= factor * A[i][j];
+          b[k] -= factor * b[i];
+        }
+      }
+      return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
+    }
+
+    function applyPerspectiveCrop() {
+      const srcW = state.sourceCanvas.width;
+      const srcH = state.sourceCanvas.height;
+      if (!srcW || !srcH || !resultCanvas || !resultCtx) return;
+
+      const tl = { x: state.corners[0].x * srcW, y: state.corners[0].y * srcH };
+      const tr = { x: state.corners[1].x * srcW, y: state.corners[1].y * srcH };
+      const br = { x: state.corners[2].x * srcW, y: state.corners[2].y * srcH };
+      const bl = { x: state.corners[3].x * srcW, y: state.corners[3].y * srcH };
+
+      const topW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+      const botW = Math.hypot(br.x - bl.x, br.y - bl.y);
+      const leftH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+      const rightH = Math.hypot(br.x - tr.x, br.y - tr.y);
+
+      const outW = Math.max(260, Math.round(Math.max(topW, botW)));
+      const outH = Math.max(360, Math.round(Math.max(leftH, rightH)));
+
+      const dstPts = [
+        { x: 0, y: 0 },
+        { x: outW, y: 0 },
+        { x: outW, y: outH },
+        { x: 0, y: outH }
+      ];
+      const H = computeHomography(dstPts, [tl, tr, br, bl]);
+
+      const sctx = state.sourceCanvas.getContext("2d");
+      const srcImg = sctx.getImageData(0, 0, srcW, srcH).data;
+
+      const baseCanvas = document.createElement("canvas");
+      baseCanvas.width = outW;
+      baseCanvas.height = outH;
+      const bctx = baseCanvas.getContext("2d");
+      const outImg = bctx.createImageData(outW, outH);
+      const dstData = outImg.data;
+
+      for (let y = 0; y < outH; y++) {
+        for (let x = 0; x < outW; x++) {
+          const denom = H[6] * x + H[7] * y + H[8];
+          const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+          const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+
+          const x0 = Math.floor(sx);
+          const y0 = Math.floor(sy);
+          const dstIdx = (y * outW + x) * 4;
+
+          if (x0 >= 0 && x0 < srcW - 1 && y0 >= 0 && y0 < srcH - 1) {
+            const dx = sx - x0;
+            const dy = sy - y0;
+            const w00 = (1 - dx) * (1 - dy);
+            const w10 = dx * (1 - dy);
+            const w01 = (1 - dx) * dy;
+            const w11 = dx * dy;
+
+            const i00 = (y0 * srcW + x0) * 4;
+            const i10 = i00 + 4;
+            const i01 = i00 + srcW * 4;
+            const i11 = i01 + 4;
+
+            dstData[dstIdx] = srcImg[i00] * w00 + srcImg[i10] * w10 + srcImg[i01] * w01 + srcImg[i11] * w11;
+            dstData[dstIdx + 1] = srcImg[i00 + 1] * w00 + srcImg[i10 + 1] * w10 + srcImg[i01 + 1] * w01 + srcImg[i11 + 1] * w11;
+            dstData[dstIdx + 2] = srcImg[i00 + 2] * w00 + srcImg[i10 + 2] * w10 + srcImg[i01 + 2] * w01 + srcImg[i11 + 2] * w11;
+            dstData[dstIdx + 3] = 255;
+          } else {
+            dstData[dstIdx] = 255;
+            dstData[dstIdx + 1] = 255;
+            dstData[dstIdx + 2] = 255;
+            dstData[dstIdx + 3] = 255;
+          }
+        }
+      }
+
+      bctx.putImageData(outImg, 0, 0);
+      state.croppedBaseCanvas = baseCanvas;
+
+      if (resultPlaceholder) resultPlaceholder.classList.add("hidden");
+      if (resultZoomStage) resultZoomStage.classList.remove("hidden");
+      if (resultZoomBar) resultZoomBar.classList.remove("hidden");
+      if (dimensionsLabel) dimensionsLabel.textContent = `${outW} × ${outH} px`;
+      if (prepareOrusBtn) prepareOrusBtn.disabled = false;
+      if (extractReceiptDataBtn) extractReceiptDataBtn.disabled = false;
+
+      renderFilteredResult();
+      setResultZoom(1);
+      setStatus("Tirilla recortada · Lista para capturar datos", "bg-emerald-400");
+    }
+
+    function renderFilteredResult() {
+      if (!state.croppedBaseCanvas || !resultCanvas || !resultCtx) return;
+      const w = state.croppedBaseCanvas.width;
+      const h = state.croppedBaseCanvas.height;
+      resultCanvas.width = w;
+      resultCanvas.height = h;
+      resultCtx.drawImage(state.croppedBaseCanvas, 0, 0);
+
+      if (state.filterMode === "original") return;
+
+      const imgData = resultCtx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+
+      if (state.filterMode === "document") {
+        for (let i = 0; i < d.length; i += 4) {
+          d[i] = Math.min(255, Math.max(0, (d[i] - 35) * 1.38));
+          d[i + 1] = Math.min(255, Math.max(0, (d[i + 1] - 35) * 1.38));
+          d[i + 2] = Math.min(255, Math.max(0, (d[i + 2] - 35) * 1.38));
+        }
+      } else if (state.filterMode === "bw") {
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const val = lum > 152 ? 255 : Math.max(0, Math.min(255, (lum - 55) * 2.1));
+          d[i] = val;
+          d[i + 1] = val;
+          d[i + 2] = val;
+        }
+      }
+
+      resultCtx.putImageData(imgData, 0, 0);
+    }
+
+    function setResultZoom(scale) {
+      if (!resultCanvas || !state.croppedBaseCanvas || !resultViewport) return;
+      const clamped = Math.max(0.5, Math.min(3, scale));
+      state.zoomScale = clamped;
+
+      const baseFitWidth = Math.max(200, resultViewport.clientWidth - 40);
+      const targetWidth = Math.round(baseFitWidth * clamped);
+      resultCanvas.style.width = `${targetWidth}px`;
+      resultCanvas.style.height = "auto";
+
+      const pct = Math.round(clamped * 100);
+      if (zoomSlider) zoomSlider.value = String(pct);
+      if (zoomResetBtn) zoomResetBtn.textContent = `${pct}%`;
+    }
+
+    // Funciones auxiliares de filas y cálculos para el panel de datos ORUS
+    function parsePriceNumber(val) {
+      if (val === null || val === undefined) return NaN;
+      const cleaned = String(val).replace(/[^\d,.\-]/g, "").replace(",", ".");
+      if (!cleaned) return NaN;
+      return parseFloat(cleaned);
+    }
+
+    function formatPriceDisplay(num) {
+      if (Number.isNaN(num)) return "0,00";
+      return num.toFixed(2).replace(".", ",");
+    }
+
+    function createProductRow(item = { ean: "", nombre: "", precio: "" }) {
+      const row = document.createElement("div");
+      row.className = "grid grid-cols-12 gap-1.5 items-center";
+      row.setAttribute("data-product-row", "");
+      row.innerHTML = `
+        <input type="text" data-prod-field="ean" maxlength="13" placeholder="EAN 13 dígitos" value="${String(item.ean || "").replace(/"/g, "&quot;")}" class="col-span-4 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400" />
+        <input type="text" data-prod-field="nombre" placeholder="Nombre producto" value="${String(item.nombre || "").replace(/"/g, "&quot;")}" class="col-span-5 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400" />
+        <input type="text" data-prod-field="precio" placeholder="Precio" value="${String(item.precio || "").replace(/"/g, "&quot;")}" class="col-span-3 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400 text-right" />
+      `;
+      return row;
+    }
+
+    function createProtectionRow(item = { ean: "", tipo: "", precio: "" }) {
+      const row = document.createElement("div");
+      row.className = "grid grid-cols-12 gap-1.5 items-center";
+      row.setAttribute("data-protection-row", "");
+      row.innerHTML = `
+        <input type="text" data-prot-field="ean" maxlength="13" placeholder="EAN 13 dígitos" value="${String(item.ean || "").replace(/"/g, "&quot;")}" class="col-span-4 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400" />
+        <input type="text" data-prot-field="tipo" placeholder="Póliza / GE 1A-3A" value="${String(item.tipo || "").replace(/"/g, "&quot;")}" class="col-span-5 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400" />
+        <input type="text" data-prot-field="precio" placeholder="Precio" value="${String(item.precio || "").replace(/"/g, "&quot;")}" class="col-span-3 px-2 py-1 rounded bg-slate-950/85 border border-sky-700/50 text-[11px] text-white placeholder-sky-300/30 focus:outline-none focus:border-sky-400 text-right" />
+      `;
+      return row;
+    }
+
+    function recalculateOrusTotal() {
+      if (!orusFieldsGrid) return;
+      let total = 0;
+      let hasAny = false;
+      orusFieldsGrid.querySelectorAll('[data-prod-field="precio"], [data-prot-field="precio"]').forEach((inp) => {
+        const n = parsePriceNumber(inp.value);
+        if (!Number.isNaN(n)) {
+          total += n;
+          hasAny = true;
+        }
+      });
+      const totalInput = orusFieldsGrid.querySelector('[data-orus-field="totalFactura"]');
+      if (totalInput && hasAny) {
+        totalInput.value = formatPriceDisplay(total);
+      }
+    }
+
+    function collectOrusFormData() {
+      if (!orusFieldsGrid) return {};
+      const getVal = (field) => {
+        const el = orusFieldsGrid.querySelector(`[data-orus-field="${field}"]`);
+        return el ? el.value.trim() : "";
+      };
+
+      const productos = [];
+      if (productsRowsContainer) {
+        productsRowsContainer.querySelectorAll("[data-product-row]").forEach((row) => {
+          const ean = row.querySelector('[data-prod-field="ean"]')?.value.trim() || "";
+          const nombre = row.querySelector('[data-prod-field="nombre"]')?.value.trim() || "";
+          const precio = row.querySelector('[data-prod-field="precio"]')?.value.trim() || "";
+          if (ean || nombre || precio) {
+            productos.push({ ean, nombre, precio });
+          }
+        });
+      }
+
+      const serviciosProteccion = [];
+      if (protectionRowsContainer) {
+        protectionRowsContainer.querySelectorAll("[data-protection-row]").forEach((row) => {
+          const ean = row.querySelector('[data-prot-field="ean"]')?.value.trim() || "";
+          const tipo = row.querySelector('[data-prot-field="tipo"]')?.value.trim() || "";
+          const precio = row.querySelector('[data-prot-field="precio"]')?.value.trim() || "";
+          if (ean || tipo || precio) {
+            serviciosProteccion.push({ ean, tipo, precio });
+          }
+        });
+      }
+
+      return {
+        numeroFactura: getVal("numeroFactura"),
+        fechaFactura: getVal("fechaFactura"),
+        horaFactura: getVal("horaFactura"),
+        productos,
+        serviciosProteccion,
+        totalFactura: getVal("totalFactura")
+      };
+    }
+
+    // Listeners principales de carga, cámara, recorte, filtros y zoom
+    if (fileInput) {
+      fileInput.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) {
+          handleImageFile(file);
+        }
+        e.target.value = "";
+      });
+    }
+
+    if (startCameraPrimaryBtn) {
+      startCameraPrimaryBtn.addEventListener("click", startCamera);
+    }
+
+    if (reloadImageBtn && fileInput) {
+      reloadImageBtn.addEventListener("click", () => {
+        fileInput.click();
+      });
+    }
+
+    if (switchCameraBtn) {
+      switchCameraBtn.addEventListener("click", () => {
+        state.facingMode = state.facingMode === "environment" ? "user" : "environment";
+        startCamera();
+      });
+    }
+
+    if (captureBtn) {
+      captureBtn.addEventListener("click", freezeCurrentFrame);
+    }
+
+    if (applyCropBtn) {
+      applyCropBtn.addEventListener("click", applyPerspectiveCrop);
+    }
+
+    if (resetCornersBtn) {
+      resetCornersBtn.addEventListener("click", () => {
+        applyDefaultReceiptFrame();
+        if (state.mode !== "idle") renderOverlayOnce();
+      });
+    }
+
+    filterButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.getAttribute("data-filter");
+        if (!chosen) return;
+        state.filterMode = chosen;
+        filterButtons.forEach((b) => {
+          const isActive = b === btn;
+          b.classList.toggle("bg-emerald-500", isActive);
+          b.classList.toggle("text-slate-950", isActive);
+          b.classList.toggle("bg-slate-800", !isActive);
+          b.classList.toggle("text-slate-300", !isActive);
+        });
+        renderFilteredResult();
+      });
+    });
+
+    if (zoomOutBtn) {
+      zoomOutBtn.addEventListener("click", () => setResultZoom(state.zoomScale - 0.2));
+    }
+    if (zoomInBtn) {
+      zoomInBtn.addEventListener("click", () => setResultZoom(state.zoomScale + 0.2));
+    }
+    if (zoomResetBtn) {
+      zoomResetBtn.addEventListener("click", () => setResultZoom(1));
+    }
+    if (zoomSlider) {
+      zoomSlider.addEventListener("input", (e) => {
+        setResultZoom(Number(e.target.value) / 100);
+      });
+    }
+
+    /**
+     * Extrae de forma estricta los 13 dígitos de un EAN (incluso si el OCR los pegó
+     * sin espacio al texto) y devuelve el EAN separado junto al texto limpio.
+     */
+    function extractEanAndCleanText(rawText) {
+      let text = String(rawText || "").trim();
+      let ean = "";
+
+      const exact13 = text.match(/(?:^|\D)(\d{13})(?=$|\D)/);
+      if (exact13) {
+        ean = exact13[1];
+        text = text.replace(exact13[1], " ").replace(/\s+/g, " ").trim();
+      } else {
+        const gluedStart = text.match(/^(\d{13})([^\d].*)$/);
+        if (gluedStart) {
+          ean = gluedStart[1];
+          text = gluedStart[2].trim();
+        }
+      }
+
+      return { ean, cleanText: text };
+    }
+
+    function cleanItemDescription(rawText, eanToStrip = "") {
+      let text = String(rawText || "").trim();
+      if (eanToStrip) {
+        text = text.split(eanToStrip).join(" ");
+      }
+      text = text.replace(/\d{13}/g, " ");
+      text = text.replace(/^[\-\–\—\:\.\,\s]+/, "").replace(/\s+/g, " ").trim();
+      return text;
+    }
+
+    function formatProtectionType(rawText, eanToStrip = "") {
+      let text = cleanItemDescription(rawText, eanToStrip);
+      const upper = text.toUpperCase();
+
+      if (/\bPPSN\b/.test(upper)) {
+        const policyMatch = text.match(/PPSN\s*(?:N[º°o\.]*)?\s*([A-Z0-9\-\/]+)?/i);
+        const policyNum = policyMatch && policyMatch[1] ? ` Nº ${policyMatch[1]}` : "";
+        return `Póliza de Seguro${policyNum}`;
+      }
+      if (/\bGE\s*3\s*A\b/i.test(upper)) {
+        return "Garantía Extendida 3 Años";
+      }
+      if (/\bGE\s*1\s*A\b/i.test(upper)) {
+        return "Garantía Extendida 1 Año";
+      }
+      return text;
+    }
+
+    function normalizeThermalAlphanumerics(rawText) {
+      return String(rawText || "")
+        .replace(/\r/g, "")
+        .split("\n")
+        .map((line) => line.replace(/[|¦]/g, "I").replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n");
+    }
+
+    /**
+     * Analiza el texto OCR de la tirilla térmica para extraer:
+     * - Nº de factura tras Nro: FT / Nro: FS (JAQ00X/XXXXXX)
+     * - Fecha y hora
+     * - Productos bajo Descripción (EAN 13 dígitos separado, nombre y precio)
+     * - Servicios de protección (EAN 13 dígitos separado, PPSN / GE 1A-3A y precio)
+     * - Total de la factura
+     */
+    function parseReceiptOcrText(rawText) {
+      const normalized = normalizeThermalAlphanumerics(rawText);
+      const lines = normalized.split("\n");
+
+      let numeroFactura = "";
+      let fechaFactura = "";
+      let horaFactura = "";
+      let totalFactura = "";
+
+      const productos = [];
+      const serviciosProteccion = [];
+
+      // 1. Detección de Nº de factura (JAQ00X/XXXXXX tras Nro: FT o Nro: FS) + Fecha y Hora
+      const invAnchorMatch = normalized.match(
+        /(?:Nro\s*[:\.]?\s*(?:FT|FS|F[TS5])?\s*)?(JAQ[0O]{2}[A-Z0-9]\s*[\/\-]\s*\d{5,7})/i
+      );
+      if (invAnchorMatch) {
+        numeroFactura = invAnchorMatch[1]
+          .toUpperCase()
+          .replace(/\s+/g, "")
+          .replace(/^JAQOO/, "JAQ00");
+      }
+
+      const dateMatch = normalized.match(/\b(\d{2}[\/\-]\d{2}[\/\-]\d{4})\b/);
+      if (dateMatch) fechaFactura = dateMatch[1];
+
+      const timeMatch = normalized.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (timeMatch) horaFactura = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+
+      // 2. Recorrido por secciones: Descripción vs Servicios de Protección vs Total
+      let section = "header"; // "header" | "description" | "protection" | "footer"
+
+      for (const line of lines) {
+        const upper = line.toUpperCase();
+
+        if (/TOTAL\s+A\s+PAGAR|TOTAL\s+FACTURA|^TOTAL\b/.test(upper)) {
+          section = "footer";
+          const totMatch = line.match(/(\d+[,\.]\d{2})\s*$/);
+          if (totMatch) {
+            totalFactura = totMatch[1].replace(".", ",");
+          }
+          continue;
+        }
+
+        if (/SERVICIOS?\s+DE\s+PROTECCI[ÓO]N/i.test(upper)) {
+          section = "protection";
+          continue;
+        }
+
+        if (/^DESCRIPCI[ÓO]N\b/i.test(upper)) {
+          section = "description";
+          continue;
+        }
+
+        if (section === "footer") continue;
+
+        // Ignorar subtítulos de familia terminados en ":" (ej. Grandes Domesticos:, Pequeños Domesticos:, Sonido&Imagen&Foto:)
+        if (section === "description" && /^[A-ZÁÉÍÓÚÑ&\s\/]{4,40}:\s*$/i.test(line)) {
+          continue;
+        }
+
+        // Buscar líneas con EAN de 13 dígitos o importe final
+        const { ean, cleanText } = extractEanAndCleanText(line);
+        const priceMatch = cleanText.match(/(\d+[,\.]\d{2})\s*$/);
+        const priceStr = priceMatch ? priceMatch[1].replace(".", ",") : "";
+        const descWithoutPrice = priceMatch
+          ? cleanText.slice(0, priceMatch.index).trim()
+          : cleanText;
+
+        const isProtectionLine =
+          section === "protection" ||
+          /\b(PPSN|GE\s*1\s*A|GE\s*3\s*A|GARANT[ÍI]A|P[ÓO]LIZA)\b/i.test(descWithoutPrice);
+
+        if (ean || (section !== "header" && priceStr && descWithoutPrice.length >= 3)) {
+          if (isProtectionLine) {
+            serviciosProteccion.push({
+              ean,
+              tipo: formatProtectionType(descWithoutPrice, ean),
+              precio: priceStr
+            });
+          } else if (section === "description" || ean) {
+            productos.push({
+              ean,
+              nombre: cleanItemDescription(descWithoutPrice, ean),
+              precio: priceStr
+            });
+          }
+        }
+      }
+
+      return {
+        numeroFactura,
+        fechaFactura,
+        horaFactura,
+        productos,
+        serviciosProteccion,
+        totalFactura
+      };
+    }
+
+    // Construye un lienzo ampliado y binarizado para mejorar la lectura OCR de tipografía térmica
+    function buildOcrPreprocessedCanvas(sourceCanvas) {
+      const scale = sourceCanvas.width < 900 ? 2 : 1.5;
+      const w = Math.round(sourceCanvas.width * scale);
+      const h = Math.round(sourceCanvas.height * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(sourceCanvas, 0, 0, w, h);
+
+      const img = ctx.getImageData(0, 0, w, h);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const v = lum > 158 ? 255 : 0;
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+      }
+      ctx.putImageData(img, 0, 0);
+      return canvas;
+    }
+
+    function populateOrusFields(data) {
+      if (!orusFieldsGrid) return;
+      const setVal = (field, val) => {
+        const el = orusFieldsGrid.querySelector(`[data-orus-field="${field}"]`);
+        if (el) el.value = val || "";
+      };
+
+      setVal("numeroFactura", data.numeroFactura);
+      setVal("fechaFactura", data.fechaFactura);
+      setVal("horaFactura", data.horaFactura);
+      setVal("totalFactura", data.totalFactura);
+
+      if (productsRowsContainer) {
+        productsRowsContainer.innerHTML = "";
+        const items = data.productos && data.productos.length ? data.productos : [{ ean: "", nombre: "", precio: "" }];
+        items.forEach((p) => productsRowsContainer.appendChild(createProductRow(p)));
+      }
+
+      if (protectionRowsContainer) {
+        protectionRowsContainer.innerHTML = "";
+        const prots =
+          data.serviciosProteccion && data.serviciosProteccion.length
+            ? data.serviciosProteccion
+            : [{ ean: "", tipo: "", precio: "" }];
+        prots.forEach((s) => protectionRowsContainer.appendChild(createProtectionRow(s)));
+      }
+
+      if (!data.totalFactura) {
+        recalculateOrusTotal();
+      }
+    }
+
+    async function runReceiptDataCapture() {
+      if (!state.croppedBaseCanvas) {
+        showMessage("Primero recorta la tirilla antes de capturar sus datos.", "error");
+        return;
+      }
+
+      if (typeof Tesseract === "undefined") {
+        showMessage("El motor OCR aún no ha cargado. Verifica tu conexión e intenta de nuevo.", "error");
+        return;
+      }
+
+      if (extractReceiptDataBtn) extractReceiptDataBtn.disabled = true;
+      if (orusCaptureProgress) orusCaptureProgress.textContent = "Analizando caracteres térmicos...";
+      setStatus("Extrayendo datos OCR para ORUS...", "bg-sky-400");
+
+      try {
+        const ocrCanvas = buildOcrPreprocessedCanvas(state.croppedBaseCanvas);
+        const worker = await Tesseract.createWorker("spa", 1, {
+          logger: (m) => {
+            if (m.status === "recognizing text" && orusCaptureProgress) {
+              const pct = Math.round((m.progress || 0) * 100);
+              orusCaptureProgress.textContent = `Reconociendo texto de tirilla... ${pct}%`;
+            }
+          }
+        });
+
+        await worker.setParameters({
+          tessedit_char_whitelist:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÉÍÓÚÜÑáéíóúüñ0123456789/:.,-&()º° ",
+          preserve_interword_spaces: "1"
+        });
+
+        const {
+          data: { text }
+        } = await worker.recognize(ocrCanvas);
+        await worker.terminate();
+
+        const parsed = parseReceiptOcrText(text);
+        populateOrusFields(parsed);
+
+        if (orusCaptureProgress) {
+          orusCaptureProgress.textContent = "Datos capturados. Revisa o ajusta cualquier campo antes de enviar.";
+        }
+        setStatus("Datos de factura listos para ORUS", "bg-emerald-400");
+        showMessage("Captura OCR completada. Verifica los campos en el bloque azul.", "success");
+      } catch (err) {
+        if (orusCaptureProgress) {
+          orusCaptureProgress.textContent = "No se pudo completar el OCR automático. Puedes rellenar manualmente.";
+        }
+        setStatus("Error en lectura OCR", "bg-rose-500");
+        showMessage("Hubo un problema al analizar el texto de la tirilla.", "error");
+      } finally {
+        if (extractReceiptDataBtn) extractReceiptDataBtn.disabled = false;
+      }
+    }
+
+    // Eventos del panel azul de captura de datos ORUS
+    if (extractReceiptDataBtn) {
+      extractReceiptDataBtn.addEventListener("click", runReceiptDataCapture);
+    }
+
+    if (addProductRowBtn && productsRowsContainer) {
+      addProductRowBtn.addEventListener("click", () => {
+        productsRowsContainer.appendChild(createProductRow());
+      });
+    }
+
+    if (addProtectionRowBtn && protectionRowsContainer) {
+      addProtectionRowBtn.addEventListener("click", () => {
+        protectionRowsContainer.appendChild(createProtectionRow());
+      });
+    }
+
+    if (clearOrusDataBtn) {
+      clearOrusDataBtn.addEventListener("click", () => {
+        populateOrusFields({
+          numeroFactura: "",
+          fechaFactura: "",
+          horaFactura: "",
+          productos: [],
+          serviciosProteccion: [],
+          totalFactura: ""
+        });
+        const totalEl = orusFieldsGrid?.querySelector('[data-orus-field="totalFactura"]');
+        if (totalEl) totalEl.value = "";
+        if (orusCaptureProgress) {
+          orusCaptureProgress.textContent = "Campos limpiados. Pulsa CAPTURAR o completa manualmente.";
+        }
+      });
+    }
+
+    // Separación automática en tiempo real si se pega un EAN de 13 dígitos en nombre/tipo y recálculo de total
+    if (orusFieldsGrid) {
+      orusFieldsGrid.addEventListener("input", (e) => {
+        const target = e.target;
+        if (!(target instanceof HTMLInputElement)) return;
+
+        if (target.matches('[data-prod-field="nombre"]')) {
+          const { ean, cleanText } = extractEanAndCleanText(target.value);
+          if (ean) {
+            const row = target.closest("[data-product-row]");
+            const eanInput = row?.querySelector('[data-prod-field="ean"]');
+            if (eanInput && !eanInput.value.trim()) eanInput.value = ean;
+            target.value = cleanText;
+          }
+        } else if (target.matches('[data-prot-field="tipo"]')) {
+          const { ean, cleanText } = extractEanAndCleanText(target.value);
+          if (ean) {
+            const row = target.closest("[data-protection-row]");
+            const eanInput = row?.querySelector('[data-prot-field="ean"]');
+            if (eanInput && !eanInput.value.trim()) eanInput.value = ean;
+            target.value = cleanText;
+          }
+        } else if (target.matches('[data-prod-field="precio"], [data-prot-field="precio"]')) {
+          recalculateOrusTotal();
+        }
+      });
+    }
+
+    // Emisión del payload consolidado hacia ORUS
+    if (prepareOrusBtn) {
+      prepareOrusBtn.addEventListener("click", () => {
+        if (!state.croppedBaseCanvas || !resultCanvas) {
+          showMessage("Primero recorta la tirilla para enviarla a ORUS.", "error");
+          return;
+        }
+
+        const orusData = collectOrusFormData();
+        const imageDataUrl = resultCanvas.toDataURL("image/png");
+        const urlParams = new URLSearchParams(window.location.search);
+        const returnUrl = urlParams.get("returnUrl");
+
+        const lightweightPayload = {
+          source: "WDS",
+          target: "ORUS",
+          preventa: urlParams.get("preventa") || "",
+          preventaId: urlParams.get("preventaId") || "",
+          timestamp: new Date().toISOString(),
+          data: orusData
+        };
+
+        const fullPayload = {
+          ...lightweightPayload,
+          dimensions: { width: resultCanvas.width, height: resultCanvas.height },
+          filter: state.filterMode,
+          imageDataUrl
+        };
+
+        window.dispatchEvent(new CustomEvent("wds:receiptReady", { detail: fullPayload }));
+        setStatus("Tirilla y datos enviados a ORUS", "bg-emerald-400");
+        showMessage(
+          `Datos enviados a ORUS (${orusData.numeroFactura || "Sin Nº"} · ${orusData.productos.length} prod. · ${orusData.serviciosProteccion.length} prot. · Total ${orusData.totalFactura || "0,00"}).`,
+          "success"
+        );
+
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: "WDS_DATA_READY", payload: lightweightPayload }, "*");
+          setTimeout(() => window.close(), 600);
+        } else if (returnUrl) {
+          const base64 = btoa(unescape(encodeURIComponent(JSON.stringify(lightweightPayload))));
+          const sep = returnUrl.includes("?") ? "&" : "?";
+          window.location.href = `${returnUrl}${sep}wdsData=${encodeURIComponent(base64)}`;
+        }
+      });
+    }
+
+    // Redibujado responsivo al cambiar tamaño de ventana
+    window.addEventListener("resize", () => {
+      if (state.mode !== "idle") renderOverlayOnce();
+      if (state.croppedBaseCanvas) setResultZoom(state.zoomScale);
+    });
+  </script>
+</body>
+</html>
